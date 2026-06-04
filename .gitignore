@@ -1,0 +1,25 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.ipynb_checkpoints/
+.streamlit/secrets.toml
+AGENTS.md
+
+# Local reports / source documents that are not needed for the deployed app
+*.pdf
+*.docx
+*.pptx
+*.xlsx
+
+# Local virtual environments
+.venv/
+venv/
+env/
+
+# Runtime exports
+exports/
+*.log
+
+# Unused intermediate CSVs
+data/model_comparison.csv
+data/new_persona_aspect_vectors.csv
