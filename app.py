@@ -47,6 +47,20 @@ NEU = "#64748b"
 POS = "#22c55e"
 
 
+def streamlit_version_tuple() -> tuple[int, int]:
+    parts = st.__version__.split(".")
+    major = int(parts[0]) if parts and parts[0].isdigit() else 0
+    minor = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+    return major, minor
+
+
+CONTAINER_KWARG = (
+    {"width": "stretch"}
+    if streamlit_version_tuple() >= (1, 50)
+    else {"use_container_width": True}
+)
+
+
 st.set_page_config(
     page_title=APP_TITLE,
     page_icon="🎮",
@@ -223,7 +237,7 @@ def read_uploaded_reviews(uploaded_file) -> pd.DataFrame:
 
 
 def pct(part: float, total: float) -> float:
-    if total == 0:
+    if total == 0 or pd.isna(total):
         return 0.0
     return round(part / total * 100, 1)
 
@@ -248,6 +262,12 @@ def sentiment_distribution(series: pd.Series) -> tuple[float, float, float]:
         pct(series.eq("neutral").sum(), total),
         pct(series.eq("positive").sum(), total),
     )
+
+
+def stop_if_empty(df: pd.DataFrame, message: str = "Bu secimlerle gosterilecek veri bulunamadi.") -> None:
+    if df.empty:
+        st.warning(message)
+        st.stop()
 
 
 def aspect_sentiment_table(df: pd.DataFrame) -> pd.DataFrame:
@@ -285,13 +305,14 @@ def stacked_sentiment_chart(df: pd.DataFrame, title: str) -> go.Figure:
 def sentiment_page(df: pd.DataFrame) -> None:
     st.title("Sentiment")
     st.caption("Aspect dagilimlari ve oyun-aspect risk haritasi")
+    stop_if_empty(df)
 
     table = aspect_sentiment_table(df)
     col1, col2 = st.columns([0.9, 1.1])
     with col1:
         st.dataframe(
-            table.style.background_gradient(subset=["Negatif %"], cmap="RdYlGn_r"),
-            width="stretch",
+            table,
+            **CONTAINER_KWARG,
             hide_index=True,
         )
     with col2:
@@ -313,7 +334,7 @@ def sentiment_page(df: pd.DataFrame) -> None:
             showlegend=False,
             title="Negatif sentiment radar",
         )
-        st.plotly_chart(style_plot(fig, 330), width="stretch")
+        st.plotly_chart(style_plot(fig, 330), **CONTAINER_KWARG)
 
     heat_data = {}
     game_sizes = df.groupby("game_name").size()
@@ -336,14 +357,21 @@ def sentiment_page(df: pd.DataFrame) -> None:
         )
     )
     fig.update_layout(title="Oyun x Aspect negatif orani")
-    st.plotly_chart(style_plot(fig, 460), width="stretch")
+    st.plotly_chart(style_plot(fig, 460), **CONTAINER_KWARG)
 
 
 def game_page(df: pd.DataFrame) -> None:
     st.title("Oyun Analizi")
+    stop_if_empty(df)
 
-    game = st.selectbox("Oyun sec", sorted(df["game_name"].unique()))
+    game_options = sorted(df["game_name"].dropna().unique())
+    if not game_options:
+        st.warning("Oyun secimi icin veri bulunamadi.")
+        return
+
+    game = st.selectbox("Oyun sec", game_options)
     game_df = df[df["game_name"].eq(game)]
+    stop_if_empty(game_df, "Secili oyun icin veri bulunamadi.")
     total = len(game_df)
     persona_counts = game_df["persona_name"].value_counts()
 
@@ -357,7 +385,7 @@ def game_page(df: pd.DataFrame) -> None:
     with col1:
         st.plotly_chart(
             stacked_sentiment_chart(game_df, f"{game} aspect sentiment"),
-            width="stretch",
+            **CONTAINER_KWARG,
         )
     with col2:
         rating_dist = game_df["rating"].value_counts().sort_index()
@@ -370,7 +398,7 @@ def game_page(df: pd.DataFrame) -> None:
             title="Rating dagilimi",
         )
         fig.update_layout(coloraxis_showscale=False)
-        st.plotly_chart(style_plot(fig), width="stretch")
+        st.plotly_chart(style_plot(fig), **CONTAINER_KWARG)
 
     persona_share = (persona_counts / total * 100).round(1)
     fig = px.bar(
@@ -383,15 +411,17 @@ def game_page(df: pd.DataFrame) -> None:
         title=f"{game} persona dagilimi",
     )
     fig.update_layout(coloraxis_showscale=False)
-    st.plotly_chart(style_plot(fig, 380), width="stretch")
+    st.plotly_chart(style_plot(fig, 380), **CONTAINER_KWARG)
 
 
 def persona_page(df: pd.DataFrame) -> None:
     st.title("PersonaForge")
     st.caption("Oyuncu segmentleri, risk alanlari ve persona bazli aksiyon oncelikleri")
+    stop_if_empty(df)
 
     persona_counts = df["persona_name"].value_counts()
     profile = persona_summary(df)
+    stop_if_empty(profile, "Persona ozeti icin veri bulunamadi.")
     largest = profile.iloc[0]
     riskiest = profile.sort_values("Negatif ort. %", ascending=False).iloc[0]
     best_rating = profile.sort_values("Avg rating", ascending=False).iloc[0]
@@ -417,7 +447,7 @@ def persona_page(df: pd.DataFrame) -> None:
             )
         )
         fig.update_layout(showlegend=False, title="Persona paylari")
-        st.plotly_chart(style_plot(fig, 390), width="stretch")
+        st.plotly_chart(style_plot(fig, 390), **CONTAINER_KWARG)
     with col2:
         fig = px.scatter(
             profile,
@@ -430,10 +460,16 @@ def persona_page(df: pd.DataFrame) -> None:
             labels={"Avg rating": "Ortalama rating", "Negatif ort. %": "Ortalama negatif %"},
         )
         fig.update_traces(textposition="top center", textfont=dict(size=10))
-        st.plotly_chart(style_plot(fig, 390), width="stretch")
+        st.plotly_chart(style_plot(fig, 390), **CONTAINER_KWARG)
 
-    selected = st.selectbox("Persona sec", sorted(df["persona_name"].unique()))
+    persona_options = sorted(df["persona_name"].dropna().unique())
+    if not persona_options:
+        st.warning("Persona secimi icin veri bulunamadi.")
+        return
+
+    selected = st.selectbox("Persona sec", persona_options)
     selected_df = df[df["persona_name"].eq(selected)]
+    stop_if_empty(selected_df, "Secili persona icin veri bulunamadi.")
     row = profile[profile["Persona"].eq(selected)].iloc[0]
 
     c1, c2, c3 = st.columns(3)
@@ -459,7 +495,7 @@ def persona_page(df: pd.DataFrame) -> None:
     fig.add_hline(y=0, line_color="rgba(255,255,255,0.20)")
     fig.update_yaxes(range=[-1.2, 1.2])
     fig.update_layout(title=f"{selected} aspect skor profili")
-    st.plotly_chart(style_plot(fig, 340), width="stretch")
+    st.plotly_chart(style_plot(fig, 340), **CONTAINER_KWARG)
 
     col1, col2 = st.columns(2)
     with col1:
@@ -474,7 +510,7 @@ def persona_page(df: pd.DataFrame) -> None:
             title=f"{selected} oyun yogunlugu",
         )
         fig.update_layout(coloraxis_showscale=False)
-        st.plotly_chart(style_plot(fig, 360), width="stretch")
+        st.plotly_chart(style_plot(fig, 360), **CONTAINER_KWARG)
     with col2:
         persona_aspect = aspect_sentiment_table(selected_df)
         fig = go.Figure()
@@ -483,7 +519,7 @@ def persona_page(df: pd.DataFrame) -> None:
         fig.add_bar(x=persona_aspect["Aspect"], y=persona_aspect["Pozitif %"], name="Pozitif", marker_color=POS)
         fig.update_layout(barmode="stack", title=f"{selected} sentiment dagilimi", legend=dict(orientation="h"))
         fig.update_yaxes(ticksuffix="%")
-        st.plotly_chart(style_plot(fig, 360), width="stretch")
+        st.plotly_chart(style_plot(fig, 360), **CONTAINER_KWARG)
 
     st.subheader("Persona aksiyon tablosu")
     action_df = profile.copy()
@@ -499,8 +535,8 @@ def persona_page(df: pd.DataFrame) -> None:
                 "Negatif ort. %",
                 "Aksiyon onceligi",
             ]
-        ].style.background_gradient(subset=["Negatif ort. %"], cmap="RdYlGn_r"),
-        width="stretch",
+        ],
+        **CONTAINER_KWARG,
         hide_index=True,
     )
     st.download_button(
@@ -512,6 +548,7 @@ def persona_page(df: pd.DataFrame) -> None:
 
 
 def persona_summary(df: pd.DataFrame) -> pd.DataFrame:
+    columns = ["Persona", "Review", "Pay %", "Avg rating", "En negatif aspect", "Negatif ort. %"]
     rows = []
     for persona, group in df.groupby("persona_name"):
         aspect_neg = {
@@ -528,6 +565,8 @@ def persona_summary(df: pd.DataFrame) -> pd.DataFrame:
                 "Negatif ort. %": round(sum(aspect_neg.values()) / len(aspect_neg), 1),
             }
         )
+    if not rows:
+        return pd.DataFrame(columns=columns)
     return pd.DataFrame(rows).sort_values("Review", ascending=False)
 
 
@@ -549,9 +588,10 @@ def persona_action_label(row: pd.Series) -> str:
 def action_plan_page(df: pd.DataFrame) -> None:
     st.title("Aksiyon Plani")
     st.caption("Persona, aspect ve oyun secerek odakli iyilestirme onerisi uret")
+    stop_if_empty(df)
 
     plan = persona_aspect_priorities(df)
-    top = plan.iloc[0]
+    stop_if_empty(plan, "Aksiyon plani icin yeterli veri bulunamadi.")
 
     control1, control2, control3 = st.columns(3)
     with control1:
@@ -595,7 +635,7 @@ def action_plan_page(df: pd.DataFrame) -> None:
 
     st.subheader("Odakli oneriler")
     recommendation_rows = action_recommendations(focus["Aspect"], focus["Persona"], selected_game)
-    st.dataframe(recommendation_rows, width="stretch", hide_index=True)
+    st.dataframe(recommendation_rows, **CONTAINER_KWARG, hide_index=True)
 
     st.download_button(
         "Secili aksiyon planini indir",
@@ -615,7 +655,7 @@ def action_plan_page(df: pd.DataFrame) -> None:
             title="Secime gore en yuksek oncelikler",
             labels={"Persona": "", "Oncelik skoru": "Oncelik skoru"},
         )
-        st.plotly_chart(style_plot(fig, 430), width="stretch")
+        st.plotly_chart(style_plot(fig, 430), **CONTAINER_KWARG)
     with col2:
         pivot = scoped_plan.pivot_table(
             index="Persona",
@@ -635,7 +675,7 @@ def action_plan_page(df: pd.DataFrame) -> None:
             )
         )
         fig.update_layout(title="Persona x Aspect negatif risk")
-        st.plotly_chart(style_plot(fig, 430), width="stretch")
+        st.plotly_chart(style_plot(fig, 430), **CONTAINER_KWARG)
 
     st.subheader("Negatif review dagilimi")
     if negative_examples.empty:
@@ -652,10 +692,20 @@ def action_plan_page(df: pd.DataFrame) -> None:
             title=f"{focus['Persona']} / {focus['Aspect']} negatif review yogunlugu",
         )
         fig.update_layout(coloraxis_showscale=False)
-        st.plotly_chart(style_plot(fig, 360), width="stretch")
+        st.plotly_chart(style_plot(fig, 360), **CONTAINER_KWARG)
 
 
 def persona_aspect_priorities(df: pd.DataFrame) -> pd.DataFrame:
+    columns = [
+        "Persona",
+        "Aspect",
+        "Review",
+        "Negatif review",
+        "Negatif %",
+        "Avg score",
+        "Oncelik skoru",
+        "Aksiyon",
+    ]
     rows = []
     for persona, group in df.groupby("persona_name"):
         review_count = len(group)
@@ -676,6 +726,8 @@ def persona_aspect_priorities(df: pd.DataFrame) -> pd.DataFrame:
                     "Aksiyon": aspect_action_label(aspect),
                 }
             )
+    if not rows:
+        return pd.DataFrame(columns=columns)
     return pd.DataFrame(rows).sort_values("Oncelik skoru", ascending=False)
 
 
@@ -744,8 +796,21 @@ def action_recommendations(aspect: str, persona: str, game: str) -> pd.DataFrame
 def impact_page(df: pd.DataFrame, impact: pd.DataFrame) -> None:
     st.title("Impact Score")
     st.caption("Mention frekansi ve negatif yogunluk karmasi")
+    stop_if_empty(df)
 
     impact = impact.copy()
+    required = {"rank", "aspect", "total", "negative", "neg_rate", "impact_score"}
+    missing = sorted(required.difference(impact.columns))
+    if missing:
+        st.error("Impact score verisinde eksik kolonlar var: " + ", ".join(missing))
+        return
+    stop_if_empty(impact, "Impact score icin veri bulunamadi.")
+
+    for col in ["total", "negative", "neg_rate", "impact_score"]:
+        impact[col] = pd.to_numeric(impact[col], errors="coerce")
+    impact = impact.dropna(subset=["total", "negative", "neg_rate", "impact_score"])
+    stop_if_empty(impact, "Impact score sayisal verileri okunamadi.")
+
     impact["neg_rate_pct"] = impact["neg_rate"] * 100
     top = impact.sort_values("impact_score", ascending=False).iloc[0]
 
@@ -768,7 +833,7 @@ def impact_page(df: pd.DataFrame, impact: pd.DataFrame) -> None:
         )
         fig.update_traces(texttemplate="%{text:.4f}", textposition="outside")
         fig.update_layout(coloraxis_showscale=False)
-        st.plotly_chart(style_plot(fig), width="stretch")
+        st.plotly_chart(style_plot(fig), **CONTAINER_KWARG)
     with col2:
         fig = px.scatter(
             impact,
@@ -781,15 +846,15 @@ def impact_page(df: pd.DataFrame, impact: pd.DataFrame) -> None:
             title="Negatif rate vs mention volume",
         )
         fig.update_traces(textposition="top center")
-        st.plotly_chart(style_plot(fig), width="stretch")
+        st.plotly_chart(style_plot(fig), **CONTAINER_KWARG)
 
     real = aspect_sentiment_table(df)
     st.subheader("96K corpus sentiment karsilastirmasi")
-    st.dataframe(real, width="stretch", hide_index=True)
+    st.dataframe(real, **CONTAINER_KWARG, hide_index=True)
     st.subheader("Impact tablosu")
     st.dataframe(
         impact[["rank", "aspect", "total", "negative", "neg_rate_pct", "impact_score"]],
-        width="stretch",
+        **CONTAINER_KWARG,
         hide_index=True,
     )
 
@@ -890,7 +955,7 @@ def notebook_analysis_page(sample: pd.DataFrame) -> None:
         fig.add_bar(x=aspect_pct.index, y=aspect_pct["positive"], name="Pozitif", marker_color=POS)
         fig.update_layout(barmode="stack", title="Aspect bazinda predicted sentiment", legend=dict(orientation="h"))
         fig.update_yaxes(ticksuffix="%")
-        st.plotly_chart(style_plot(fig), width="stretch")
+        st.plotly_chart(style_plot(fig), **CONTAINER_KWARG)
     with col2:
         fig = go.Figure()
         fig.add_bar(x=category_pct.index, y=category_pct["negative"], name="Negatif", marker_color=NEG)
@@ -898,7 +963,7 @@ def notebook_analysis_page(sample: pd.DataFrame) -> None:
         fig.add_bar(x=category_pct.index, y=category_pct["positive"], name="Pozitif", marker_color=POS)
         fig.update_layout(barmode="stack", title="Kategori bazinda predicted sentiment", legend=dict(orientation="h"))
         fig.update_yaxes(ticksuffix="%")
-        st.plotly_chart(style_plot(fig), width="stretch")
+        st.plotly_chart(style_plot(fig), **CONTAINER_KWARG)
 
 
 def upload_page(current_df: pd.DataFrame) -> None:
@@ -962,10 +1027,10 @@ def upload_page(current_df: pd.DataFrame) -> None:
             ],
         }
     )
-    st.dataframe(schema, width="stretch", hide_index=True)
+    st.dataframe(schema, **CONTAINER_KWARG, hide_index=True)
 
     st.subheader("Aktif veri onizleme")
-    st.dataframe(current_df.head(20), width="stretch", hide_index=True)
+    st.dataframe(current_df.head(20), **CONTAINER_KWARG, hide_index=True)
 
 
 reviews_df, impact_df, notebook_sample_df = load_data()
